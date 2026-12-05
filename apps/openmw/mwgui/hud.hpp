@@ -53,7 +53,6 @@ namespace MWGui
         void setMouseEmulationCursorPosition(int left, int top);
 
         void onFrame(float dt) override;
-        void setIosScale(int percent);
 
         void setCellName(const std::string& cellName);
 
@@ -99,8 +98,6 @@ namespace MWGui
         float mWeaponSpellTimer = 0.f;
         float mEnemyHealthTimer = -1;
         float mDrowningFlashTheta = 0.f;
-        float mIosViewportScale = 1.f;
-        float mIosMenuScaleAtStartup = 1.2f;
 
         bool mMapVisible = true;
         bool mWeaponVisible = true;

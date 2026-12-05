@@ -1,8 +1,6 @@
 #ifndef MWGUI_SETTINGS_H
 #define MWGUI_SETTINGS_H
 
-#include <array>
-
 #include <components/files/configurationmanager.hpp>
 #include <components/lua_ui/adapter.hpp>
 
@@ -140,20 +138,6 @@ namespace MWGui
 
     private:
         void resetScrollbars();
-        void setupIosHudSettings();
-        void refreshIosHudSettings();
-        void fitIosSettingsToViewport();
-        void onIosHudScaleChanged(MyGUI::ScrollBar* sender, size_t position);
-        void onIosHudScaleReset(MyGUI::Widget* sender);
-        void onIosMenuScaleChanged(MyGUI::ScrollBar* sender, size_t position);
-
-        MyGUI::ScrollBar* mIosHudSlider = nullptr;
-        MyGUI::TextBox* mIosHudScaleLabel = nullptr;
-        MyGUI::ScrollBar* mIosMenuSlider = nullptr;
-        MyGUI::TextBox* mIosMenuScaleLabel = nullptr;
-        std::array<MyGUI::Widget*, 3> mIosHudDefaultBars{};
-        std::array<MyGUI::Widget*, 3> mIosHudPreviewBars{};
-        MyGUI::IntSize mIosSettingsMinimum;
         Files::ConfigurationManager& mCfgMgr;
     };
 }

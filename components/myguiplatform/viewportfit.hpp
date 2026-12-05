@@ -31,8 +31,8 @@ namespace MyGUIPlatform
         const float availableWidth = std::max((safe.right - safe.left) * viewWidth, 1.f);
         const float availableHeight = std::max((safe.bottom - safe.top) * viewHeight, 1.f);
         // Preserve native size when it fits. The padding keeps borders and the footer inside the safe rectangle.
-        const int width = std::max(static_cast<int>(std::ceil(availableWidth)), contentWidth + 16);
-        const int height = std::max(static_cast<int>(std::ceil(availableHeight)), contentHeight + 16);
+        const int width = std::max(static_cast<int>(std::floor(availableWidth)), contentWidth + 16);
+        const int height = std::max(static_cast<int>(std::floor(availableHeight)), contentHeight + 16);
         const float scale = std::min({ 1.f, availableWidth / width, availableHeight / height });
         return { width, height, scale, safe.left * viewWidth + (availableWidth - width * scale) / 2,
             safe.top * viewHeight + (availableHeight - height * scale) / 2 };

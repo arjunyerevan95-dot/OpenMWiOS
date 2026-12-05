@@ -13,6 +13,7 @@ int main()
         {"phone increased GUI scale", 675, 312, {62.f/844, 0, 1-62.f/844, 1-21.f/390}},
         {"narrow landscape", 640, 360, {}}, {"small logical viewport", 422, 195, {}},
         {"tablet", 1024, 768, {}}, {"narrow portrait", 360, 640, {}},
+        {"iPad with fractional insets", 1133, 780, {.03f, .037f, .97f, .921f}},
         {"normal desktop", 1280, 800, {}}, {"rotated safe area", 390, 844, {0, 62.f/844, 1, 1-21.f/844}}
     };
     for (const auto& test : cases)
@@ -42,6 +43,7 @@ int main()
     }
     check(fitViewport(1280,800,448,490,{}).scale == 1);
     check(fitViewport(1024,768,448,490,{}).scale == 1);
+    check(fitViewport(1133,780,448,490,{.03f,.037f,.97f,.921f}).scale == 1);
     check(fitViewport(844,390,448,490,{0,0,0,0}).scale > 0);
     std::cout << "Native size, safe-area validation and resize matrix pass\n";
 }

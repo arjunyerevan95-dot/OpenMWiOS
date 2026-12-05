@@ -134,6 +134,17 @@ namespace MWGui
         // Controller menus requested by WindowManager::requestControllerMenus, not yet applied
         std::optional<bool> sRequestedControllerMenus;
 
+        // Use the pre-trial iOS sizing even if the removed menu slider saved a larger value.
+        // Do not rewrite the user's configuration; desktop retains its configured scale.
+        float interfaceScale()
+        {
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+            return 1.2f;
+#else
+            return Settings::gui().mScalingFactor;
+#endif
+        }
+
         Settings::SettingValue<bool>* findHiddenSetting(GuiWindow window)
         {
             switch (window)
@@ -214,7 +225,7 @@ namespace MWGui
         int dw, dh;
         SDL_GL_GetDrawableSize(window, &dw, &dh);
 
-        mScalingFactor = Settings::gui().mScalingFactor * (static_cast<float>(dw) / w);
+        mScalingFactor = interfaceScale() * (static_cast<float>(dw) / w);
         constexpr VFS::Path::NormalizedView resourcePath("mygui");
         mGuiPlatform = std::make_unique<MyGUIPlatform::Platform>(viewer, guiRoot, resourceSystem->getImageManager(),
             resourceSystem->getVFS(), mScalingFactor, resourcePath, logpath / "MyGUI.log");
@@ -2511,7 +2522,7 @@ namespace MWGui
             if (image.valid())
             {
                 // scale the cursor to the interface scaling factor
-                const float guiUiScale = Settings::gui().mScalingFactor;
+                const float guiUiScale = interfaceScale();
 
                 // everything looks good, send it to the cursor manager
                 const Uint8 hotspotX = static_cast<Uint8>(guiUiScale * imgSetPointer->getHotSpot().left);

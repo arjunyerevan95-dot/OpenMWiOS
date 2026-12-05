@@ -27,6 +27,8 @@ assert '_weaponTouch.finish(identifier, CACurrentMediaTime(), cancelled == YES, 
 assert 'OpenMWIOSTouchProfileV1' in adapter and 'validProfile(candidate)' in adapter
 defaults=configparser.ConfigParser();defaults.read(root/'ios/OpenMW/settings.cfg')
 assert defaults.getfloat('GUI','scaling factor')==1.2
-defaults.read_string('[GUI]\nscaling factor = 1.35\n')
-assert defaults.getfloat('GUI','scaling factor')==1.35
-print('PASS adapter policy wiring and iOS GUI scale 1.2 with explicit user override preserved; Apple build/phone check pending')
+manager=(root/'apps/openmw/mwgui/windowmanagerimp.cpp').read_text()
+assert 'return 1.2f;' in manager
+assert 'mScalingFactor = interfaceScale()' in manager
+assert 'const float guiUiScale = interfaceScale();' in manager
+print('PASS adapter policy and restored iOS GUI scale; Apple build/phone check pending')

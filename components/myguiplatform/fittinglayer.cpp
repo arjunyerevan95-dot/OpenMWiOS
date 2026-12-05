@@ -14,10 +14,10 @@ namespace MyGUIPlatform
             FittedTarget(MyGUI::IRenderTarget* target, const ViewportFit& fit, MyGUI::IntSize view)
                 : mTarget(target), mInfo(target->getInfo())
             {
-                mInfo.pixScaleX = fit.scale / view.width;
-                mInfo.pixScaleY = fit.scale / view.height;
-                mInfo.hOffset = fit.left / view.width;
-                mInfo.vOffset = fit.top / view.height;
+                mInfo.pixScaleX = fit.scale / std::max(1, view.width);
+                mInfo.pixScaleY = fit.scale / std::max(1, view.height);
+                mInfo.hOffset = fit.left / std::max(1, view.width);
+                mInfo.vOffset = fit.top / std::max(1, view.height);
             }
             void begin() override { mTarget->begin(); }
             void end() override { mTarget->end(); }

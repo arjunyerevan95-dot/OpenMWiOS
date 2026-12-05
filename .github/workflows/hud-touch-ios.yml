@@ -1,11 +1,11 @@
-name: OpenMW iOS HUD and touch inventory trial
+name: OpenMW iOS menu recovery
 on:
   push:
-    branches: [codex/hud-deck-touch-1126, codex/deckwind-ios-1126]
+    branches: [codex/restore-ios-menu-and-levelup]
 permissions:
   contents: read
 concurrency:
-  group: openmw-hud-deck-touch-1126
+  group: openmw-ios-menu-recovery
   cancel-in-progress: true
 jobs:
   build:
@@ -28,6 +28,11 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-version
           git merge-base --is-ancestor 4246357006c3a96fac91a2d84910fcb86549502c HEAD
           git diff --exit-code 4246357 HEAD -- ios-deps build-ios.sh ios/project.yml
+      - name: Validate Level Up fitting and normal menu policy
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Werror validation/levelup-viewport/test_viewportfit.cpp -o "$RUNNER_TEMP/test-viewportfit"
+          "$RUNNER_TEMP/test-viewportfit"
+          python3 validation/current-frame/run_hud_followup_tests.py
       - name: Install build tools
         shell: bash
         run: |
