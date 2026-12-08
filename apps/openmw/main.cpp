@@ -22,6 +22,7 @@
 extern "C" __declspec(dllexport) DWORD AmdPowerXpressRequestHighPerformance = 0x00000001;
 #endif
 
+#include <exception>
 #include <filesystem>
 
 #ifdef __APPLE__
@@ -256,7 +257,19 @@ int runApplication(int argc, char* argv[])
         if (!Misc::checkRequiredOSGPluginsArePresent())
             return 1;
 
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+        try
+        {
+            engine->go();
+        }
+        catch (const std::exception& error)
+        {
+            Log(Debug::Error) << "Engine error before cleanup: " << error.what();
+            throw;
+        }
+#else
         engine->go();
+#endif
     }
 
     return 0;

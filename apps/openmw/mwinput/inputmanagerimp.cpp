@@ -56,15 +56,20 @@ namespace MWInput
         mInputWrapper->setMouseEventCallback(mMouseManager.get());
         mInputWrapper->setControllerEventCallback(mControllerManager.get());
         mInputWrapper->setSensorEventCallback(mSensorManager.get());
-#if defined(__APPLE__) && TARGET_OS_IPHONE
-        openmw_ios_install_touch_controls(window);
-#endif
     }
 
     void InputManager::clear()
     {
         // Enable all controls
         mControlSwitch->clear();
+    }
+
+    void InputManager::prepareForGuiShutdown()
+    {
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+        openmw_ios_shutdown_touch_controls();
+        mMouseManager->prepareForGuiShutdown();
+#endif
     }
 
     InputManager::~InputManager()

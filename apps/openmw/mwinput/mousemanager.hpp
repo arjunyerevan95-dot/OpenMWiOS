@@ -36,6 +36,7 @@ namespace MWInput
 #if defined(__APPLE__) && TARGET_OS_IPHONE
         void touchEvent(const SDL_TouchFingerEvent& arg) override;
         void cancelTouch() { mMenuInput.cancel(); }
+        void prepareForGuiShutdown() { mMenuInput.prepareForGuiShutdown(); }
 #endif
 
         bool injectMouseButtonPress(Uint8 button);

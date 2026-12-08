@@ -1,5 +1,12 @@
 #include "engine.hpp"
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#if TARGET_OS_IPHONE
+#include "ios/openmw_ios_touch_controls.h"
+#endif
+#endif
+
 #include <cerrno>
 #include <chrono>
 #include <future>
@@ -429,6 +436,12 @@ OMW::Engine::~Engine()
         mScreenCaptureOperation = nullptr;
     }
     mScreenCaptureHandler = nullptr;
+
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+    // Detach the touch listener while MyGUI still owns its widgets and input manager.
+    if (mInputManager && mWindowManager)
+        mInputManager->prepareForGuiShutdown();
+#endif
 
     mMechanicsManager = nullptr;
     mDialogueManager = nullptr;
@@ -1051,6 +1064,12 @@ void OMW::Engine::go()
     {
         mWindowManager->executeInConsole(mStartupScript);
     }
+
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+    // The window and input wrapper exist while game data and GUI widgets are still loading.
+    // Install the virtual touch controller only after startup and the initial GUI/game mode.
+    openmw_ios_install_touch_controls(mWindow);
+#endif
 
     // Start the main rendering loop
     MWWorld::DateTimeManager& timeManager = *mWorld->getTimeManager();

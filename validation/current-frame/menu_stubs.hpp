@@ -52,7 +52,9 @@ namespace MyGUI
     struct WidgetManager
     {
         std::vector<IUnlinkWidget*> listeners;
+        static inline bool available = true;
         static WidgetManager& getInstance() { static WidgetManager m; return m; }
+        static WidgetManager* getInstancePtr() { return available ? &getInstance() : nullptr; }
         void registerUnlinker(IUnlinkWidget* p) { listeners.push_back(p); }
         void unregisterUnlinker(IUnlinkWidget* p) { listeners.erase(std::remove(listeners.begin(),listeners.end(),p),listeners.end()); }
         void destroy(Widget* p) { for(auto* l:listeners) l->_unlinkWidget(p); }

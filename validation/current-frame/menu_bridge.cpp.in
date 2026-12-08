@@ -64,4 +64,21 @@ int main()
     assert(manager.mMouseWheel==-120 && LuaUi::wheels==1 && list.presses==0);
     event.type=SDL_FINGERUP;event.timestamp=220;manager.touchEvent(event);
     std::cout<<"PASS actual touch bridge: engine NotNullPtr getters, map pan, Lua wheel and disabled input\n";
+
+    auto& widgets=MyGUI::WidgetManager::getInstance();
+    assert(widgets.listeners.size()==1);
+    gui.picked=&map;
+    event.type=SDL_FINGERDOWN;event.timestamp=300;event.x=.2f;event.y=.4f;manager.touchEvent(event);
+    event.type=SDL_FINGERMOTION;event.timestamp=310;event.x=.3f;manager.touchEvent(event);
+    assert(gui.captured);
+    manager.mMenuInput.prepareForGuiShutdown();
+    manager.mMenuInput.prepareForGuiShutdown();
+    assert(!gui.captured && widgets.listeners.empty());
+    {
+        OpenMWIOS::Touch::MenuInput late;
+        assert(widgets.listeners.size()==1);
+        MyGUI::WidgetManager::available=false;
+        widgets.listeners.clear(); // Model MyGUI already destroyed during partial startup.
+    }
+    std::cout<<"PASS touch teardown: active drag canceled, listener detached once, late destruction is safe\n";
 }

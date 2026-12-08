@@ -55,6 +55,8 @@ namespace MWInput
 
         ~InputManager() final;
 
+        void prepareForGuiShutdown();
+
         /// Clear all savegame-specific data
         void clear() override;
 

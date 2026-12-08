@@ -22,6 +22,16 @@ namespace OpenMWIOS::Touch
         float mWidth = 0, mHeight = 0, mWheelRemainder = 0;
         int mStartX = 0, mStartY = 0;
         bool mPressed = false;
+        bool mRegistered = false;
+
+        void detach()
+        {
+            if (!mRegistered) return;
+            mRegistered = false;
+            // Partial startup can destroy MyGUI before the input owner.
+            if (auto* manager = MyGUI::WidgetManager::getInstancePtr())
+                manager->unregisterUnlinker(this);
+        }
 
         static MyGUI::ScrollBar* touchSlider(MyGUI::Widget* widget)
         {
@@ -55,8 +65,18 @@ namespace OpenMWIOS::Touch
             return mTarget != nullptr;
         }
     public:
-        MenuInput() { MyGUI::WidgetManager::getInstance().registerUnlinker(this); }
-        ~MenuInput() { MyGUI::WidgetManager::getInstance().unregisterUnlinker(this); }
+        MenuInput()
+        {
+            MyGUI::WidgetManager::getInstance().registerUnlinker(this);
+            mRegistered = true;
+        }
+        ~MenuInput() { detach(); }
+        void prepareForGuiShutdown()
+        {
+            if (!mRegistered) return;
+            cancel();
+            detach();
+        }
         void cancel()
         {
             // Reset mouse focus/capture without removing a modal root or synthesizing clicks.
@@ -71,7 +91,7 @@ namespace OpenMWIOS::Touch
         }
         void handle(const SDL_TouchFingerEvent& event, float& cursorX, float& cursorY, int& wheel, bool enabled)
         {
-            if (event.touchId != MenuDevice) return;
+            if (!mRegistered || event.touchId != MenuDevice) return;
             const auto token = static_cast<std::uint64_t>(event.fingerId);
             if (!enabled || (token >> 32) != inputGeneration()) { cancel(); return; }
             const auto id = static_cast<std::uintptr_t>(token);
