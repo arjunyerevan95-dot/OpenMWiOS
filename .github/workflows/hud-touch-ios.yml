@@ -10,10 +10,9 @@ concurrency:
 jobs:
   build:
     if: github.repository == 'arjunyerevan95-dot/OpenMWiOS' && contains(github.event.head_commit.message, '[hud-touch-build]')
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 150
     env:
-      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
       HOMEBREW_NO_AUTO_UPDATE: '1'
     steps:
       - uses: actions/checkout@v6
@@ -25,13 +24,16 @@ jobs:
           set -euo pipefail
           test "$(uname -m)" = arm64
           xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          printf 'iPhoneOS SDK %s\n' "$sdk"
+          test "${sdk%%.*}" -ge 18
           git merge-base --is-ancestor 4246357006c3a96fac91a2d84910fcb86549502c HEAD
           git diff --exit-code 4246357 HEAD -- ios-deps build-ios.sh ios/project.yml
       - name: Validate Level Up fitting and normal menu policy
         run: |
           c++ -std=c++17 -Wall -Wextra -Werror validation/levelup-viewport/test_viewportfit.cpp -o "$RUNNER_TEMP/test-viewportfit"
           "$RUNNER_TEMP/test-viewportfit"
+          python3 validation/current-frame/run_menu_tests.py
           python3 validation/current-frame/run_hud_followup_tests.py
       - name: Install build tools
         shell: bash
