@@ -14,6 +14,7 @@
 #include <components/fx/technique.hpp>
 
 #include "luminancecalculator.hpp"
+#include "../ios/framewarprender.hpp"
 
 namespace Shader
 {
@@ -58,6 +59,10 @@ namespace MWRender
         void setCalculateAvgLum(bool enabled) { mAvgLum = enabled; }
 
         void setPostProcessing(bool enabled) { mPostprocessing = enabled; }
+#ifdef OMW_IOS_FRAMEWARP
+        void setTrial(OpenMWIOS::FrameWarp::Trial* trial) { mTrial = trial; }
+        static bool prepareProgram(OpenMWIOS::FrameWarp::Trial& t, osg::State& state);
+#endif
 
         const osg::ref_ptr<osg::Texture>& getSceneTexture(size_t frameId) const { return mTextureScene; }
 
@@ -74,6 +79,10 @@ namespace MWRender
             osg::FrameBufferObject* sourceFbo, const osg::Viewport& destination) const;
 
         inline static Upscaler sUpscaler;
+#ifdef OMW_IOS_FRAMEWARP
+        OpenMWIOS::FrameWarp::Trial* mTrial = nullptr;
+        void drawTrial(osg::RenderInfo& renderInfo) const;
+#endif
 
         bool mAvgLum = false;
         bool mPostprocessing = false;

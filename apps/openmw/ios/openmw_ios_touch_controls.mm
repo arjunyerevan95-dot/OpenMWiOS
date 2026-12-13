@@ -9,6 +9,9 @@
 #import "openmw_ios_touch_targets.hpp"
 #include <mutex>
 #include <atomic>
+#include "framewarp.hpp"
+
+namespace FW = OpenMWIOS::FrameWarp;
 
 #import <Foundation/Foundation.h>
 #import <QuartzCore/QuartzCore.h>
@@ -27,7 +30,7 @@ namespace OpenMWIOS::Touch
     namespace { std::atomic<std::uint32_t> sGeneration{1}; std::mutex sHudMutex; HudTargets sHudTargets; TargetRect sMenuSafeArea{0, 0, 1, 1}; }
     TargetRect menuSafeArea() { std::lock_guard<std::mutex> lock(sHudMutex); return sMenuSafeArea; }
     std::uint32_t inputGeneration() { return sGeneration.load(); }
-    void invalidateInput() { ++sGeneration; }
+    void invalidateInput() { ++sGeneration; ++FW::epoch; }
     void publishHudTargets(HudTargets targets)
     { std::lock_guard<std::mutex> lock(sHudMutex); targets.generation = inputGeneration(); sHudTargets = targets; }
     HudTargets hudTargets()
@@ -310,6 +313,8 @@ namespace
     std::array<bool, OpenMWIOS::Touch::ActionCount> _pressedActions;
     std::array<bool, 4> _fallbackDirections;
     CADisplayLink* _displayLink;
+    UIButton* _warpButton;
+    CFTimeInterval _nextWarpLabel;
     BOOL _gameplayMode;
     BOOL _inputReady;
     int _diagnosticBudget;
@@ -372,6 +377,15 @@ namespace
         [_pinchRecognizer release]; // UIView owns the recognizer
 
 
+        _warpButton = [UIButton buttonWithType:UIButtonTypeCustom];
+        _warpButton.titleLabel.font = [UIFont monospacedDigitSystemFontOfSize:11 weight:UIFontWeightSemibold];
+        _warpButton.backgroundColor = [UIColor colorWithWhite:0 alpha:0.6];
+        _warpButton.layer.cornerRadius = 8;
+        _warpButton.hidden = YES;
+        _warpButton.accessibilityHint = @"Cycle stock, held world and late look";
+        [_warpButton addTarget:self action:@selector(cycleFrameWarp:) forControlEvents:UIControlEventTouchUpInside];
+        [self addSubview:_warpButton];
+
         _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(updateInputMode:)];
         [_displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(suspendInput:)
@@ -399,9 +413,20 @@ namespace
     _virtualDeviceIndex = -1;
 }
 
+- (void)cycleFrameWarp:(UIButton*)sender
+{
+    (void)sender;
+    if (!_inputReady || !_gameplayMode || _editing) return;
+    FW::requested.store(static_cast<FW::Mode>((static_cast<unsigned>(FW::requested.load()) + 1) % 3));
+    ++FW::epoch;
+    _nextWarpLabel = 0;
+}
+
 - (void)suspendInput:(NSNotification*)notification
 {
     (void)notification;
+    FW::touchActive.store(false);
+    ++FW::epoch;
     [self releaseAllInputs];
     if (_editing)
         [self leaveEditorSaving:NO];
@@ -428,6 +453,10 @@ namespace
 - (void)layoutSubviews
 {
     [super layoutSubviews];
+    const CGRect buttonRect = CGRectMake(CGRectGetMidX(self.bounds) - 82, self.safeAreaInsets.top + 2, 164, 32);
+    if (!CGRectEqualToRect(_warpButton.frame, buttonRect))
+        _warpButton.frame = buttonRect;
+    ++FW::epoch;
     _editorPinch.finish(_layout, true);
     [self releaseAllInputs];
     if (_editing)
@@ -681,6 +710,19 @@ namespace
         [self setNeedsDisplay];
         [self diagnose:"touch_mode_transition"
             detail:_gameplayMode ? @"mode=gameplay" : @"mode=gui;tap-select-drag-scroll"];
+    }
+    const bool canCompare = _inputReady && _gameplayMode && !_editing;
+    if (FW::touchActive.exchange(canCompare) != canCompare) ++FW::epoch;
+    _warpButton.hidden = !canCompare;
+    const CFTimeInterval now = CACurrentMediaTime();
+    if (canCompare && now >= _nextWarpLabel)
+    {
+        _nextWarpLabel = now + 0.5;
+        const auto mode = FW::requested.load();
+        NSString* name = mode == FW::Mode::Stock ? @"Stock" : mode == FW::Mode::Hold ? @"Hold" : @"Look";
+        NSString* title = [NSString stringWithFormat:@"FW %@%@  %uW %uT %uC", name,
+            FW::bypassHz.load() ? @"*" : @"", FW::worldHz.load(), FW::tickHz.load(), FW::correctedHz.load()];
+        [_warpButton setTitle:title forState:UIControlStateNormal];
     }
     [self setAction:Action::Parry pressed:_parryGesture.pressed(CACurrentMediaTime(),
         _inputReady && _gameplayMode && !_editing && sWeaponReady.load())];

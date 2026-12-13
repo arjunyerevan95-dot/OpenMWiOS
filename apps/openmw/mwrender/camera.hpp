@@ -60,6 +60,7 @@ namespace MWRender
         float getPitch() const { return mPitch; }
         float getYaw() const { return mYaw; }
         float getRoll() const { return mRoll; }
+        bool hasForcedRotation() const { return mLockPitch || mLockYaw; }
 
         void setPitch(float angle, bool force = false);
         void setYaw(float angle, bool force = false);

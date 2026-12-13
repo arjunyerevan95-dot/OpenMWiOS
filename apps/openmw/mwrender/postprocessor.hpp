@@ -22,6 +22,7 @@
 
 #include "opaqueblit.hpp"
 #include "pingpongcanvas.hpp"
+#include "../ios/framewarprender.hpp"
 #include "transparentpass.hpp"
 
 #include <memory>
@@ -107,6 +108,12 @@ namespace MWRender
         ~PostProcessor();
 
         void setupTransparentBin(const Water* water);
+#ifdef OMW_IOS_FRAMEWARP
+        void prepareTrial(bool gameplay, const SDLUtil::InputWrapper& input);
+        void startTrialDraw();
+        void finishTrialDraw();
+        OpenMWIOS::FrameWarp::Trial& trial() { return mTrial; }
+#endif
 
         void traverse(osg::NodeVisitor& nv) override;
 
@@ -211,6 +218,10 @@ namespace MWRender
         void saveChain();
 
     private:
+#ifdef OMW_IOS_FRAMEWARP
+        OpenMWIOS::FrameWarp::Trial mTrial;
+        void setTrialTargets(bool padded);
+#endif
         void populateTechniqueFiles();
 
         size_t frame() const { return mViewer->getFrameStamp()->getFrameNumber(); }

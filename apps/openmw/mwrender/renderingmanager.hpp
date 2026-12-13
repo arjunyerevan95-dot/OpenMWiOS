@@ -277,6 +277,7 @@ namespace MWRender
         void getPagedRefnums(const osg::Vec4i& activeGrid, std::vector<ESM::RefNum>& out);
 
         void updateProjectionMatrix();
+        void setTrialProjection(bool expand);
 
         void setScreenRes(int width, int height);
 

@@ -4,6 +4,8 @@
 #include <TargetConditionals.h>
 #if TARGET_OS_IPHONE
 #include "ios/openmw_ios_touch_controls.h"
+#include "mwrender/postprocessor.hpp"
+#include "mwrender/camera.hpp"
 #endif
 #endif
 
@@ -367,6 +369,17 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
     mStereoManager->updateSettings(Settings::camera().mNearClip, Settings::camera().mViewingDistance);
 
     mViewer->eventTraversal();
+#ifdef OMW_IOS_FRAMEWARP
+    auto* trialRenderer = mWorld->getPostProcessor();
+    const bool trialGameplay = OpenMWIOS::FrameWarp::requested.load() != OpenMWIOS::FrameWarp::Mode::Stock
+        && mStateManager->getState() == MWBase::StateManager::State_Running
+        && !mWindowManager->isGuiMode() && !mWorld->getTimeManager()->isPaused()
+        && !mInputManager->controlsDisabled() && mInputManager->getControlSwitch("playerlooking")
+        && (SDL_GetWindowFlags(mWindow) & SDL_WINDOW_INPUT_FOCUS) && mWorld->isCellExterior()
+        && mWorld->isFirstPerson() && !mWorld->getCamera()->getQueuedMode();
+    if (trialRenderer)
+        trialRenderer->prepareTrial(trialGameplay, mInputManager->inputWrapper());
+#endif
     mViewer->updateTraversal();
 
     // update focus object for GUI
@@ -375,10 +388,19 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
         mWorld->updateFocusObject();
     }
 
+#ifdef OMW_IOS_FRAMEWARP
+    // The update callback has installed the actual view, including animation.
+    if (trialRenderer)
+        trialRenderer->startTrialDraw();
+#endif
     // if there is a separate Lua thread, it starts the update now
     mLuaWorker->allowUpdate(frameStart, frameNumber, *stats);
 
     mViewer->renderingTraversals();
+#ifdef OMW_IOS_FRAMEWARP
+    if (trialRenderer)
+        trialRenderer->finishTrialDraw();
+#endif
 
     mLuaWorker->finishUpdate(frameStart, frameNumber, *stats);
 

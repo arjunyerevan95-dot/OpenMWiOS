@@ -1,5 +1,7 @@
 #include "sdlinputwrapper.hpp"
 
+#include <SDL_timer.h>
+
 #include <components/debug/debuglog.hpp>
 #include <components/settings/values.hpp>
 
@@ -48,6 +50,29 @@ namespace SDLUtil
         SDL_GL_GetDrawableSize(mSDLWindow, &dw, &dh);
         mScaleX = static_cast<float>(dw) / w;
         mScaleY = static_cast<float>(dh) / h;
+    }
+
+    bool InputWrapper::peekRelativeMotion(float& x, float& y) const
+    {
+        x = y = 0;
+        if (!mWindowHasFocus || mWarpCompensate)
+            return false;
+        SDL_Event events[32];
+        const int count = SDL_PeepEvents(events, 32, SDL_PEEKEVENT, SDL_MOUSEMOTION, SDL_MOUSEMOTION);
+        if (count < 0 || count == 32)
+            return false;
+        for (int i = 0; i < count; ++i)
+        {
+            const auto& motion = events[i].motion;
+            if (motion.which != 0 || motion.windowID != SDL_GetWindowID(mSDLWindow)
+                || SDL_GetTicks() - motion.timestamp > 50)
+                return false;
+            if (!i && mFirstMouseMove)
+                continue;
+            x += static_cast<Sint32>(motion.xrel * mScaleX);
+            y += static_cast<Sint32>(motion.yrel * mScaleY);
+        }
+        return true;
     }
 
     void InputWrapper::capture(bool windowEventsOnly)

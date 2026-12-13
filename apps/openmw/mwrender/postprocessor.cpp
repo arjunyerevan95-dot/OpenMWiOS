@@ -1,5 +1,13 @@
 #include "postprocessor.hpp"
 
+#ifdef OMW_IOS_FRAMEWARP
+#include "camera.hpp"
+#include <components/sdlutil/sdlinputwrapper.hpp>
+#include <SDL_hints.h>
+#include <SDL_timer.h>
+namespace FW = OpenMWIOS::FrameWarp;
+#endif
+
 #include <SDL_opengl_glext.h>
 #include <algorithm>
 #include <chrono>
@@ -114,6 +122,97 @@ namespace
 
     constexpr float DistortionRatio = 0.25;
 }
+
+#ifdef OMW_IOS_FRAMEWARP
+namespace OpenMWIOS::FrameWarp
+{
+    bool Trial::bindContext()
+    {
+        const auto ctx = SDL_GL_GetCurrentContext();
+        if (!ctx)
+            return false;
+        if (ctx != context)
+        {
+            // Sync handles belong to their creating context. Destruction retires its objects.
+            context = ctx;
+            shader = nullptr;
+            linked = false;
+            reader = nullptr;
+            history.reset();
+            fence = reinterpret_cast<PFNGLFENCESYNCPROC>(SDL_GL_GetProcAddress("glFenceSync"));
+            poll = reinterpret_cast<PFNGLCLIENTWAITSYNCPROC>(SDL_GL_GetProcAddress("glClientWaitSync"));
+            dispose = reinterpret_cast<PFNGLDELETESYNCPROC>(SDL_GL_GetProcAddress("glDeleteSync"));
+            clearColor = reinterpret_cast<PFNGLCLEARBUFFERFVPROC>(SDL_GL_GetProcAddress("glClearBufferfv"));
+        }
+        return fence && poll && dispose && clearColor;
+    }
+
+    bool Trial::retired()
+    {
+        if (!reader || context != SDL_GL_GetCurrentContext())
+            return false;
+        const GLenum result = poll(reader, 0, 0);
+        if (result != GL_ALREADY_SIGNALED && result != GL_CONDITION_SATISFIED)
+            return false;
+        dispose(reader);
+        reader = nullptr;
+        return true;
+    }
+
+    void Trial::markReader()
+    {
+        // A fence after the last read subsumes all previous work on this context.
+        // No wait, flush, CPU copy or second presenter here. SDL owns the flush and swap.
+        if (reader)
+            dispose(reader);
+        reader = fence(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+    }
+
+    Sample Trial::lateSample() const
+    {
+        const auto& src = plan.repeat ? history.source() : current;
+        const bool live = epoch.load() == current.generation && touchActive.load()
+            && requested.load() == current.mode && seconds() - src.time <= 0.065;
+        if (!live)
+            return { project(src.axes, src.axes, src.lens), false, true };
+        float x = 0, y = 0;
+        const bool ok = current.mode != Mode::Look || (input && input->peekRelativeMotion(x, y));
+        const auto latest = ok && (x != 0 || y != 0) ? pose.pending(x * gainX, y * gainY) : current.axes;
+        return sample(src, current, latest, ok);
+    }
+
+    void Trial::report()
+    {
+        const double now = seconds();
+        if (reporting != current.mode || started == 0 || now - started > 2.5)
+        {
+            reporting = current.mode;
+            counts = {};
+            started = now;
+            tickHz = worldHz = correctedHz = bypassHz = 0u;
+        }
+        counts.record(plan, last, lastWorldCull.load() == current.tick);
+        const double elapsed = now - started;
+        if (elapsed < 1.0)
+            return;
+        const auto rate = [elapsed](unsigned n) { return static_cast<unsigned>(std::lround(n / elapsed)); };
+        tickHz = rate(counts.ticks);
+        worldHz = rate(counts.worlds);
+        correctedHz = rate(counts.corrections);
+        bypassHz = rate(counts.bypasses);
+        Log(Debug::Info) << "OMW-FW-01 mode=" << static_cast<unsigned>(reporting) << " dt=" << elapsed
+            << " ticks=" << counts.ticks << " fresh=" << counts.worlds << " repeats=" << counts.repeats
+            << " corrected=" << counts.corrections << " fallbacks=" << counts.fallbacks
+            << " bypass=" << counts.bypasses << " view=" << current.lens.width << "x" << current.lens.height
+            << " fovy=" << 2 * std::atan(current.lens.y) * 57.295779513
+            << " gaps=" << counts.gaps << " cuts=" << counts.cuts << " coverage=" << counts.coverage
+            << " missing=" << counts.missing << " lateFallback=" << counts.late
+            << " displayIntervals=unavailable";
+        counts = {};
+        started = now;
+    }
+}
+#endif
 
 namespace MWRender
 {
@@ -235,6 +334,135 @@ namespace MWRender
             enable();
     }
 
+#ifdef OMW_IOS_FRAMEWARP
+    void PostProcessor::setTrialTargets(bool padded)
+    {
+        if (padded == mTrial.paddedTargets)
+            return;
+        mTrial.history.reset();
+        if (!padded)
+        {
+            if (mTrial.reader && mTrial.context == SDL_GL_GetCurrentContext())
+            {
+                mTrial.dispose(mTrial.reader);
+                mTrial.reader = nullptr;
+            }
+            mTrial.scene = nullptr;
+            mTrial.foreground = nullptr;
+        }
+        mTrial.paddedTargets = padded;
+        // OSG retains the same opaque texture references. Rebuild both slots together
+        // on the single GL stream, before a different camera size can be sampled.
+        createObjectsForFrame(0);
+        createObjectsForFrame(1);
+        mRendering.setScreenRes(renderWidth(), renderHeight());
+    }
+
+    void PostProcessor::prepareTrial(bool gameplay, const SDLUtil::InputWrapper& input)
+    {
+        auto& t = mTrial;
+        t.current = {};
+        t.current.mode = FW::requested.load();
+        t.current.generation = FW::epoch.load();
+        t.current.tick = static_cast<unsigned>(frame());
+        t.input = &input;
+        t.drawn = false;
+        t.last = {};
+        t.plan = {};
+        const bool candidate = t.current.mode != FW::Mode::Stock && gameplay && FW::touchActive.load()
+            && !Stereo::getStereo() && !mUsePostProcessing && !mUnderwater && !mSamples
+            && Settings::video().mRenderScale == 1.f && Settings::video().mFramerateLimit == 60.f
+            && SDL_GetHintBoolean("SDL_UIKIT_EGL_CURRENT_FRAME", SDL_TRUE)
+            && mWidth >= 16 && mHeight >= 16 && mWidth <= 8192 && mHeight <= 8192;
+        if (candidate && mViewer->getThreadingModel() != osgViewer::ViewerBase::SingleThreaded)
+        {
+            t.previousThreading = mViewer->getThreadingModel();
+            mViewer->setThreadingModel(osgViewer::ViewerBase::SingleThreaded);
+            t.changedThreading = true;
+        }
+        const auto* camera = mViewer->getCamera();
+        const auto* view = mRendering.getCamera();
+        const auto& p = camera->getProjectionMatrix();
+        const auto* vp = camera->getViewport();
+        const bool supported = candidate && view && !view->hasForcedRotation()
+            && vp && vp->width() == mWidth && vp->height() == mHeight && !mDirty
+            && p(2, 0) == 0 && p(2, 1) == 0 && p(2, 3) == -1 && p(3, 3) == 0
+            && (camera->getCullMask() & Mask_Scene) && (camera->getCullMask() & Mask_RenderToTexture)
+            && (camera->getCullMask() & Mask_GUI);
+        auto* gc = mViewer->getCamera()->getGraphicsContext();
+        setTrialTargets(supported && gc && gc->getState() && t.bindContext()
+            && PingPongCanvas::prepareProgram(t, *gc->getState()));
+        if (!candidate && t.changedThreading)
+        {
+            mViewer->setThreadingModel(t.previousThreading);
+            t.changedThreading = false;
+        }
+    }
+
+    void PostProcessor::startTrialDraw()
+    {
+        auto& t = mTrial;
+        auto& f = t.current;
+        const auto* camera = mViewer->getCamera();
+        const auto* view = mRendering.getCamera();
+        const auto& p = camera->getProjectionMatrix();
+        const auto& v = camera->getViewMatrix();
+        f.lens = { p(0, 0) > 0 ? 1 / p(0, 0) : 0, p(1, 1) > 0 ? 1 / p(1, 1) : 0, mWidth, mHeight };
+        if (f.mode == FW::Mode::Stock)
+            return;
+        f.axes = { { v(0, 0), v(1, 0), v(2, 0) }, { v(0, 1), v(1, 1), v(2, 1) },
+            { -v(0, 2), -v(1, 2), -v(2, 2) } };
+        f.eye = f.axes.right * -v(3, 0) + f.axes.up * -v(3, 1) + f.axes.forward * v(3, 2);
+        f.time = FW::seconds();
+        const auto* vp = camera->getViewport();
+        const bool eligible = t.paddedTargets && f.generation == FW::epoch.load() && !mUsePostProcessing
+            && !mUnderwater && !mDirty && view && view->getMode() == Camera::Mode::FirstPerson
+            && !view->hasForcedRotation() && !view->getQueuedMode() && vp && vp->width() == mWidth
+            && vp->height() == mHeight && (camera->getCullMask() & Mask_Scene)
+            && (camera->getCullMask() & Mask_RenderToTexture) && (camera->getCullMask() & Mask_GUI)
+            && p(2, 0) == 0 && p(2, 1) == 0 && p(2, 3) == -1 && p(3, 3) == 0
+            && p(0, 1) == 0 && p(1, 0) == 0 && !Stereo::getStereo();
+        const bool retired = eligible && t.retired();
+        t.plan = t.history.plan(f, eligible, retired && t.scene.valid());
+        if (!t.plan.active)
+        {
+            setTrialTargets(false);
+            t.history.reset();
+            return;
+        }
+        t.pose = { view->getYaw() + view->getExtraYaw(), view->getPitch(),
+            view->getRoll() + view->getExtraRoll(), view->getExtraPitch() };
+        const float sensitivity = Settings::input().mCameraSensitivity;
+        t.gainX = sensitivity * (Settings::input().mInvertXAxis ? -1 : 1) / 256.f;
+        t.gainY = sensitivity * (Settings::input().mInvertYAxis ? -1 : 1)
+            * Settings::input().mCameraYMultiplier / 256.f;
+        if (!t.plan.repeat)
+        {
+            t.hands = false;
+            t.scene = getTexture(Tex_Scene, f.tick % 2);
+            t.foreground = getTexture(Tex_Scene_LDR, f.tick % 2);
+        }
+        mRendering.setTrialProjection(true);
+    }
+
+    void PostProcessor::finishTrialDraw()
+    {
+        auto& t = mTrial;
+        if (t.plan.active)
+        {
+            mRendering.setTrialProjection(false);
+            if (!t.drawn)
+            {
+                t.history.reset();
+                t.plan = { false, false, FW::Reason::Missing };
+            }
+        }
+        t.report();
+        t.plan = {};
+        t.input = nullptr;
+    }
+#endif
+
     void PostProcessor::setupTransparentBin(const Water* water)
     {
         mTransparentDepthPostPass->setWater(water);
@@ -246,12 +474,19 @@ namespace MWRender
 
     PostProcessor::~PostProcessor()
     {
+#ifdef OMW_IOS_FRAMEWARP
+        if (mTrial.reader && mTrial.context == SDL_GL_GetCurrentContext())
+            mTrial.dispose(mTrial.reader);
+#endif
         if (auto* bin = osgUtil::RenderBin::getRenderBinPrototype("DepthSortedBin"))
             bin->setDrawCallback(nullptr);
     }
 
     void PostProcessor::resize()
     {
+#ifdef OMW_IOS_FRAMEWARP
+        mTrial.history.reset();
+#endif
         mHUDCamera->resize(mWidth, mHeight);
         mViewer->getCamera()->resize(mWidth, mHeight);
         if (Stereo::getStereo())
@@ -299,7 +534,26 @@ namespace MWRender
         unsigned frameId = nv.getTraversalNumber() % 2;
 
         if (nv.getVisitorType() == osg::NodeVisitor::CULL_VISITOR)
+        {
             cull(frameId, static_cast<osgUtil::CullVisitor*>(&nv));
+#ifdef OMW_IOS_FRAMEWARP
+            if (mTrial.paddedTargets && mTrial.plan.repeat)
+            {
+                // Skip the world BEFORE its cull, lighting, shadow and RTT passes.
+                // Accept the same canvas and real MyGUI root in their original order.
+                mHUDCamera->accept(nv);
+                for (unsigned i = 0; i < mRootNode->getNumChildren(); ++i)
+                {
+                    auto* child = mRootNode->getChild(i);
+                    if (child->getNodeMask() == Mask_GUI)
+                        child->accept(nv);
+                }
+                return;
+            }
+            if (nv.getTraversalMask() & Mask_Scene)
+                mTrial.lastWorldCull.store(nv.getTraversalNumber());
+#endif
+        }
         else if (nv.getVisitorType() == osg::NodeVisitor::UPDATE_VISITOR)
             update(frameId);
 
@@ -315,6 +569,9 @@ namespace MWRender
                 rs->setMultisampleResolveFramebufferObject(fbo);
         }
 
+#ifdef OMW_IOS_FRAMEWARP
+        mCanvases[frameId]->setTrial(mTrial.paddedTargets && mTrial.plan.active ? &mTrial : nullptr);
+#endif
         mCanvases[frameId]->setPostProcessing(mUsePostProcessing);
         mCanvases[frameId]->setTextureNormals(mNormals ? getTexture(Tex_Normal, frameId) : nullptr);
         mCanvases[frameId]->setMask(mUnderwater, mExteriorFlag);
@@ -411,6 +668,11 @@ namespace MWRender
 
     void PostProcessor::update(size_t frameId)
     {
+#ifdef OMW_IOS_FRAMEWARP
+        // Loading screens and video may issue viewer frames outside Engine::frame.
+        if (mTrial.paddedTargets && mTrial.current.tick != frame())
+            setTrialTargets(false);
+#endif
         while (!mQueuedTemplates.empty())
         {
             mTemplates.push_back(std::move(mQueuedTemplates.back()));
@@ -464,6 +726,9 @@ namespace MWRender
 
     void PostProcessor::createObjectsForFrame(size_t frameId)
     {
+#ifdef OMW_IOS_FRAMEWARP
+        mTrial.history.reset();
+#endif
         auto& textures = mTextures[frameId];
 
         int width = renderWidth();
@@ -562,8 +827,13 @@ namespace MWRender
         }
         else
         {
+            TextureIndex firstPerson = Tex_Scene;
+#ifdef OMW_IOS_FRAMEWARP
+            if (mTrial.paddedTargets)
+                firstPerson = Tex_Scene_LDR; // unused RGBA slot, isolated from the immutable world
+#endif
             fbos[FBO_FirstPerson]->setAttachment(osg::FrameBufferObject::BufferComponent::COLOR_BUFFER0,
-                Stereo::createMultiviewCompatibleAttachment(textures[Tex_Scene]));
+                Stereo::createMultiviewCompatibleAttachment(textures[firstPerson]));
             if (mNormals && mNormalsSupported)
                 fbos[FBO_FirstPerson]->setAttachment(osg::FrameBufferObject::BufferComponent::COLOR_BUFFER1,
                     Stereo::createMultiviewCompatibleAttachment(textures[Tex_Normal]));
@@ -894,6 +1164,10 @@ namespace MWRender
     {
         if (Stereo::getStereo())
             return Stereo::Manager::instance().eyeResolution().x();
+#ifdef OMW_IOS_FRAMEWARP
+        if (mTrial.paddedTargets)
+            return FW::padded(mWidth);
+#endif
         return std::max(1, static_cast<int>(std::lround(mWidth * Settings::video().mRenderScale)));
     }
 
@@ -901,6 +1175,10 @@ namespace MWRender
     {
         if (Stereo::getStereo())
             return Stereo::Manager::instance().eyeResolution().y();
+#ifdef OMW_IOS_FRAMEWARP
+        if (mTrial.paddedTargets)
+            return FW::padded(mHeight);
+#endif
         return std::max(1, static_cast<int>(std::lround(mHeight * Settings::video().mRenderScale)));
     }
 

@@ -7,6 +7,11 @@
 #include <components/stereo/stereomanager.hpp>
 
 #include <osg/Texture2DArray>
+#ifdef OMW_IOS_FRAMEWARP
+#include <osg/Program>
+#include <osg/Shader>
+#include <osg/Uniform>
+#endif
 
 #include "postprocessor.hpp"
 
@@ -156,6 +161,84 @@ namespace MWRender
         ext->glBindFramebuffer(GL_FRAMEBUFFER_EXT, 0);
     }
 
+#ifdef OMW_IOS_FRAMEWARP
+    bool PingPongCanvas::prepareProgram(OpenMWIOS::FrameWarp::Trial& t, osg::State& state)
+    {
+        if (!t.shader)
+        {
+            // Same fullscreen triangle and compatibility GL profile as fullscreen_tri.
+            osg::ref_ptr<osg::Program> program = new osg::Program;
+            program->setName("OMW-FW-01");
+            program->addShader(new osg::Shader(osg::Shader::VERTEX, R"glsl(#version 120
+uniform vec3 axisX, axisY, centre;
+uniform vec2 crop;
+varying vec3 sourceRay;
+varying vec2 foregroundUV;
+void main()
+{
+    gl_Position = vec4(gl_Vertex.xy, 0.0, 1.0);
+    sourceRay = centre + gl_Vertex.x * axisX + gl_Vertex.y * axisY;
+    foregroundUV = vec2(0.5) + 0.5 * gl_Vertex.xy * crop;
+}
+)glsl"));
+            program->addShader(new osg::Shader(osg::Shader::FRAGMENT, R"glsl(#version 120
+uniform sampler2D sceneImage, foregroundImage;
+uniform bool showForeground;
+varying vec3 sourceRay;
+varying vec2 foregroundUV;
+void main()
+{
+    vec2 uv = vec2(0.5) + 0.5 * sourceRay.xy / sourceRay.z;
+    vec3 world = texture2D(sceneImage, uv).rgb;
+    vec4 hands = showForeground ? texture2D(foregroundImage, foregroundUV) : vec4(0.0);
+    gl_FragColor = vec4(hands.rgb + world * (1.0 - hands.a), 1.0);
+}
+)glsl"));
+            t.shader = new osg::StateSet;
+            t.shader->setAttributeAndModes(program);
+            t.shader->addUniform(new osg::Uniform("sceneImage", 0));
+            t.shader->addUniform(new osg::Uniform("foregroundImage", 1));
+            t.shader->addUniform(new osg::Uniform("showForeground", false));
+            t.shader->addUniform(new osg::Uniform("crop", osg::Vec2f()));
+            for (const char* name : { "axisX", "axisY", "centre" })
+                t.shader->addUniform(new osg::Uniform(name, osg::Vec3f()));
+            program->compileGLObjects(state);
+            const auto* linked = program->getPCP(state);
+            t.linked = linked && linked->isLinked();
+            if (!t.linked)
+                Log(Debug::Warning) << "OMW-FW-01 shader link failed, retaining stock renderer";
+        }
+        return t.linked;
+    }
+
+    void PingPongCanvas::drawTrial(osg::RenderInfo& renderInfo) const
+    {
+        auto& t = *mTrial;
+        osg::State& state = *renderInfo.getState();
+        const auto& lens = t.current.lens;
+        t.shader->getUniform("showForeground")->set(t.hands);
+        t.shader->getUniform("crop")->set(osg::Vec2f(lens.cropX(), lens.cropY()));
+        t.last = t.lateSample();
+        const auto set = [&](const char* name, OpenMWIOS::FrameWarp::Vec v) {
+            t.shader->getUniform(name)->set(osg::Vec3f(v.x, v.y, v.z));
+        };
+        set("axisX", t.last.rays.horizontal);
+        set("axisY", t.last.rays.vertical);
+        set("centre", t.last.rays.centre);
+        auto* destination = state.getCurrentViewport();
+        state.pushStateSet(t.shader);
+        state.apply();
+        state.applyTextureAttribute(0, t.scene);
+        state.applyTextureAttribute(1, t.hands ? t.foreground.get() : t.scene.get());
+        destination->apply(state);
+        drawGeometry(renderInfo);
+        state.popStateSet();
+        t.markReader();
+        t.history.finish(t.current, t.plan);
+        t.drawn = true;
+    }
+#endif
+
     void PingPongCanvas::drawImplementation(osg::RenderInfo& renderInfo) const
     {
         osg::State& state = *renderInfo.getState();
@@ -165,6 +248,14 @@ namespace MWRender
         emptyUniformStacks.clear();
         osg::GLExtensions* ext = state.get<osg::GLExtensions>();
 
+#ifdef OMW_IOS_FRAMEWARP
+        if (mTrial && mTrial->plan.active)
+        {
+            drawTrial(renderInfo);
+            cacheEmptyUniformStacks(uniformMap, emptyUniformStacks);
+            return;
+        }
+#endif
         size_t frameId = state.getFrameStamp()->getFrameNumber() % 2;
 
         std::vector<size_t> filtered;

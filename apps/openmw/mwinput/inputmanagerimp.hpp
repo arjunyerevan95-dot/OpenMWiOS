@@ -56,6 +56,7 @@ namespace MWInput
         ~InputManager() final;
 
         void prepareForGuiShutdown();
+        const SDLUtil::InputWrapper& inputWrapper() const { return *mInputWrapper; }
 
         /// Clear all savegame-specific data
         void clear() override;

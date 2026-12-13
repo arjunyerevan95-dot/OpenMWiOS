@@ -50,6 +50,18 @@ namespace MWRender
         mPostProcessor->getStateUpdater()->setEyePos(cv->getEyePoint());
         mPostProcessor->getStateUpdater()->setEyeVec(cv->getLookVectorLocal());
 
+#ifdef OMW_IOS_FRAMEWARP
+        const auto& trial = mPostProcessor->trial();
+        if (trial.paddedTargets && trial.plan.repeat)
+        {
+            // OSG clears the main stage even with no leaves. Point it away from the
+            // saved scene, including when frame parity returns to the source slot.
+            renderStage->setFrameBufferObject(mPostProcessor->getFbo(
+                PostProcessor::FBO_Primary, 1u - trial.history.slot()));
+            renderStage->setClearMask(0);
+        }
+        else
+#endif
         if (!mPostProcessor->getFbo(PostProcessor::FBO_Multisample, frameId))
         {
             renderStage->setFrameBufferObject(mPostProcessor->getFbo(PostProcessor::FBO_Primary, frameId));

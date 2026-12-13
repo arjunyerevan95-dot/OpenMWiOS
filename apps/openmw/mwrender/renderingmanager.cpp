@@ -1244,6 +1244,32 @@ namespace MWRender
         mWater->emitRipple(pos);
     }
 
+#ifdef OMW_IOS_FRAMEWARP
+    void RenderingManager::setTrialProjection(bool expand)
+    {
+        auto& trial = mPostProcessor->trial();
+        auto* camera = mViewer->getCamera();
+        if (expand)
+        {
+            trial.visible = camera->getProjectionMatrix();
+            trial.visibleUniform = mPerViewUniformStateUpdater->getProjectionMatrix();
+            const auto& lens = trial.current.lens;
+            // Keep each depth convention intact. Scale both culling and actual shader XY.
+            const auto scale = osg::Matrix::scale(lens.cropX(), lens.cropY(), 1.0);
+            camera->setProjectionMatrix(trial.visible * scale);
+            osg::Matrixf padded = trial.visibleUniform;
+            padded.postMult(osg::Matrixf(scale));
+            mPerViewUniformStateUpdater->setProjectionMatrix(padded);
+        }
+        else
+        {
+            camera->setProjectionMatrix(trial.visible);
+            mPerViewUniformStateUpdater->setProjectionMatrix(trial.visibleUniform);
+        }
+        mPostProcessor->getStateUpdater()->setProjectionMatrix(mPerViewUniformStateUpdater->getProjectionMatrix());
+    }
+#endif
+
     void RenderingManager::updateProjectionMatrix()
     {
         if (mNearClip < 0.0f)

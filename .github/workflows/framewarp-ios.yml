@@ -1,0 +1,81 @@
+name: OpenMW iOS FrameWarp 01
+on:
+  push:
+    branches: [codex/omw-fw-01]
+permissions:
+  contents: read
+concurrency:
+  group: openmw-ios-framewarp-01
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.repository == 'arjunyerevan95-dot/OpenMWiOS' && contains(github.event.head_commit.message, '[omw-fw-01-build]')
+    runs-on: macos-26
+    timeout-minutes: 150
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify baseline and runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          printf 'iPhoneOS SDK %s\n' "$sdk"
+          test "${sdk%%.*}" -ge 18
+          git merge-base --is-ancestor 5f96105fc21b49ac9ef805cfd3ad21c8b581a128 HEAD
+          git diff --exit-code 5f96105fc21b HEAD -- ios-deps build-ios.sh ios .github/workflows/hud-touch-ios.yml
+      - name: Validate FrameWarp, Level Up and menu policy
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Werror validation/framewarp/test.cpp -o "$RUNNER_TEMP/test-framewarp"
+          "$RUNNER_TEMP/test-framewarp"
+          python3 validation/framewarp/check_input.py
+          c++ -std=c++17 -Wall -Wextra -Werror validation/levelup-viewport/test_viewportfit.cpp -o "$RUNNER_TEMP/test-viewportfit"
+          "$RUNNER_TEMP/test-viewportfit"
+          python3 validation/current-frame/run_menu_tests.py
+          python3 validation/current-frame/run_hud_followup_tests.py
+      - name: Install build tools
+        shell: bash
+        run: |
+          brew install cmake ninja meson xcodegen pkgconf python@3.14 bison@3.8
+          echo "$(brew --prefix python@3.14)/libexec/bin" >> "$GITHUB_PATH"
+      - name: Build and verify unsigned arm64 IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s\n' 'APP_NAME=OpenMW FW01' 'BUNDLE_ID=org.openmw.ios.framewarp01' > ios/build.config
+          ./build-ios.sh build device --release --unsigned
+          test -f DerivedData/Build/Products/Release-iphoneos/OpenMW.app/engine/resources/vfs/openmw-ios-deckwind.omwscripts
+          ./build-ios.sh ipa --release --unsigned
+          app=DerivedData/Build/Products/Release-iphoneos/OpenMW.app
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" = org.openmw.ios.framewarp01
+          test "$(lipo -archs "$app/OpenMW")" = arm64
+          test ! -e "$app/embedded.mobileprovision"
+          test ! -e "$app/_CodeSignature"
+          ipa=(DerivedData/ipa/*-unsigned.ipa)
+          test "${#ipa[@]}" = 1
+          test -f "${ipa[0]}"
+          mkdir -p fw-artifact
+          shasum -a 256 "${ipa[0]}" | awk '{print $1}' > fw-artifact/ipa.sha256
+          git rev-parse HEAD > fw-artifact/source.txt
+          # Reuse only the public build recipient from the pinned transport workflow.
+          sed -n '/^          -----BEGIN CERTIFICATE-----$/,/^          -----END CERTIFICATE-----$/p' \
+            .github/workflows/hud-touch-ios.yml | sed 's/^          //' > "$RUNNER_TEMP/hud-recipient.pem"
+          test -s "$RUNNER_TEMP/hud-recipient.pem"
+          "$(brew --prefix openssl@3)/bin/openssl" cms -encrypt -aes-256-gcm -binary -stream -outform DER \
+            -in "${ipa[0]}" -out fw-artifact/OpenMW-FW01-unsigned.ipa.cms "$RUNNER_TEMP/hud-recipient.pem"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenMW-FW01-Encrypted-${{ github.run_id }}
+          path: |
+            fw-artifact/OpenMW-FW01-unsigned.ipa.cms
+            fw-artifact/ipa.sha256
+            fw-artifact/source.txt
+          if-no-files-found: error
+          retention-days: 2
+          compression-level: 0

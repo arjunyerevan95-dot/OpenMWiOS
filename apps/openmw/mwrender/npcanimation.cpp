@@ -344,6 +344,17 @@ namespace MWRender
             unsigned int frameId = state->getFrameStamp()->getFrameNumber() % 2;
 
             postProcessor->getFbo(PostProcessor::FBO_FirstPerson, frameId)->apply(*state);
+#ifdef OMW_IOS_FRAMEWARP
+            auto& trial = postProcessor->trial();
+            if (trial.paddedTargets && trial.plan.active)
+            {
+                // This pass now owns an RGBA layer. Never reuse the last set of hands
+                // if the current frame omits this bin.
+                const GLfloat transparent[4] = { 0, 0, 0, 0 };
+                trial.clearColor(GL_COLOR, 0, transparent);
+                trial.hands = true;
+            }
+#endif
             glClear(GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
             // color accumulation pass
             bin->drawImplementation(renderInfo, previous);
@@ -387,7 +398,18 @@ namespace MWRender
             {
                 fov = mFov;
                 osg::ref_ptr<osg::RefMatrix> newProjectionMatrix = new osg::RefMatrix();
-                newProjectionMatrix->makePerspective(fov, aspect, zNear, zFar);
+#ifdef OMW_IOS_FRAMEWARP
+                auto& trial = mRenderingManager->getPostProcessor()->trial();
+                if (trial.paddedTargets && trial.plan.active)
+                {
+                    // Match the original visible first-person FOV after centre cropping.
+                    const auto& lens = trial.current.lens;
+                    newProjectionMatrix->makePerspective(fov, lens.x / lens.y, zNear, zFar);
+                    newProjectionMatrix->postMult(osg::Matrix::scale(lens.cropX(), lens.cropY(), 1.0));
+                }
+                else
+#endif
+                    newProjectionMatrix->makePerspective(fov, aspect, zNear, zFar);
 
                 osg::Vec2f offset = mRenderingManager->getProjectionOffset();
 

@@ -41,6 +41,9 @@ namespace SDLUtil
 
         void updateMouseSettings();
 
+        // A late view may inspect already queued look events, never pump or remove them.
+        bool peekRelativeMotion(float& x, float& y) const;
+
     private:
         void handleWindowEvent(const SDL_Event& evt);
 
