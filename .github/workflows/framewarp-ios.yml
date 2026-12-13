@@ -44,6 +44,28 @@ jobs:
         run: |
           brew install cmake ninja meson xcodegen pkgconf python@3.14 bison@3.8
           echo "$(brew --prefix python@3.14)/libexec/bin" >> "$GITHUB_PATH"
+      - name: Fetch the pinned FreeType archive before building dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          name=freetype-2.14.3.tar.xz
+          digest=36bc4f1cc413335368ee656c42afca65c5a3987e8768cc28cf11ba775e785a5f
+          grep -Fxq 'FREETYPE_VERSION=2.14.3' ios-deps/recipes/freetype.sh
+          grep -Fq "$digest" ios-deps/recipes/freetype.sh
+          dir=ios-deps/source/freetype
+          mkdir -p "$dir"
+          for base in https://downloads.sourceforge.net/project/freetype/freetype2/2.14.3 \
+                      https://distfiles.macports.org/freetype \
+                      https://download.savannah.gnu.org/releases/freetype; do
+            if curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 40 \
+                 --retry 1 --retry-max-time 60 -o "$dir/$name.part" "$base/$name" &&
+               printf '%s  %s\n' "$digest" "$dir/$name.part" | shasum -a 256 -c -; then
+              mv "$dir/$name.part" "$dir/$name"
+              exit 0
+            fi
+          done
+          echo 'No matching FreeType source archive available' >&2
+          exit 1
       - name: Build and verify unsigned arm64 IPA
         shell: bash
         run: |
