@@ -2831,7 +2831,7 @@ namespace MWWorld
             }))
         {
             // Register the shipped scripts without adding an extra dependency to saves.
-            const auto& scripts = fileCollections.getCollection(".omwscripts");
+            const auto& scripts = fileCollections.getCollection(Misc::getFileExtension(bundledDeckwind));
             omwScriptsLoader.load(scripts.getPath(bundledDeckwind), idx, listener);
         }
 #endif
